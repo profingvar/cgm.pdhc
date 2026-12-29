@@ -20,8 +20,15 @@ body {
   background: var(--bg);
   color: var(--text);
   line-height: 1.6;
-  font-size: 12px;
+  font-size: 15px;
 }
+
+/* Visible keyboard focus ring (DEBT-59 UI polish). */
+:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+}
+nav :focus-visible { outline-color: #ffffff; }
 
 a { color: var(--primary); text-decoration: none; }
 a:hover { color: var(--primary-dark); text-decoration: underline; }

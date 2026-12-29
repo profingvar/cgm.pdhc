@@ -25,7 +25,7 @@ the continuous-monitoring use case.
 - `cgm_portal/` — Flask application, models, services, API endpoints, migrations
 - `docs/cgm_technical_guide.md` — technical integration guide
 - `server_configs/` — example nginx server blocks for the production host
-- `start.sh` — single entry point (kills its own port block, starts compose, runs migrations, launches gunicorn)
+- `start.sh` — production entry point on the Mac mini (containerised, #162): runs `docker-compose up -d` for the `db` and `app` containers, both bound to `127.0.0.1` with `restart: unless-stopped`, then waits for `/api/v1/health`
 - `.env.example` — required environment variables
 
 ## Running locally
@@ -33,10 +33,17 @@ the continuous-monitoring use case.
 ```bash
 cd cgm_portal
 cp .env.example .env       # then fill in the values
-docker compose up -d db    # postgres on 9081
+docker compose up -d db    # postgres on 127.0.0.1:9081
+export CGM_ENV=development # dev only: skips the SECRET_KEY / DATABASE_URL boot guards
 flask db upgrade
 python -m gunicorn --bind 127.0.0.1:9080 'app:create_app()'
 ```
+
+Outside `CGM_ENV=development` and tests the app refuses to boot if
+`SECRET_KEY` is empty, a placeholder (`change-me`, `dev`, ...) or shorter
+than 16 characters, or if `DATABASE_URL` is empty. `pdhc_keyauth` is pinned in
+`cgm_portal/requirements.txt` to commit `723b396`; the repository is private,
+so the machine that installs it must be able to fetch that archive URL.
 
 See `docs/cgm_technical_guide.md` for the full integration model
 and `cgm_portal/.env.example` for required environment.

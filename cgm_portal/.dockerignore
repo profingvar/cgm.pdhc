@@ -1,0 +1,24 @@
+# Build context for the cgm_portal image (DEBT-59). Keep secrets, backups,
+# host-local state and tests out of the image.
+.env
+.env.*
+!.env.example
+*.bak*
+*.pre*
+*.pid
+gunicorn.pid
+tickets_*
+venv/
+.venv/
+__pycache__/
+*.pyc
+logs/
+*.log
+.git/
+.pytest_cache/
+.DS_Store
+acme/
+tests/
+# pdhc_keyauth is installed from requirements.txt (pinned commit). A copied or
+# symlinked directory here would shadow the pinned package on sys.path.
+pdhc_keyauth

@@ -3,6 +3,7 @@
 Validates X-Push-Secret header for mutual authentication.
 Extracts receipt_token and grant_token from bundle meta.tag.
 """
+import hmac
 import logging
 from flask import request, jsonify, current_app
 from . import api_bp
@@ -10,15 +11,22 @@ from . import api_bp
 logger = logging.getLogger(__name__)
 
 
+def _secret_matches(provided, expected):
+    """Constant-time comparison (DEBT-59). Fails closed if either is empty."""
+    if not provided or not expected:
+        return False
+    return hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8'))
+
+
 @api_bp.route('/inbound/push', methods=['POST'])
 def receive_push():
     """Receive a pushed FHIR Bundle from request.pdhc."""
-    expected_secret = current_app.config.get('PUSH_SECRET')
+    expected_secret = current_app.config.get('PUSH_SECRET') or ''
     if not expected_secret:
         return jsonify({'code': 'not_configured', 'message': 'Push reception not configured'}), 503
 
-    push_secret = request.headers.get('X-Push-Secret')
-    if not push_secret or push_secret != expected_secret:
+    push_secret = request.headers.get('X-Push-Secret') or ''
+    if not _secret_matches(push_secret, expected_secret):
         logger.warning('Push rejected: invalid X-Push-Secret from %s', request.remote_addr)
         return jsonify({'code': 'unauthenticated', 'message': 'Invalid push secret'}), 401
 

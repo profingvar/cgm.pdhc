@@ -5,8 +5,10 @@ load_dotenv()
 
 
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'change-me')
-    SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL')
+    # No default: create_app() refuses to boot with an empty or placeholder
+    # SECRET_KEY outside TESTING / CGM_ENV=development (DEBT-59, INV-04).
+    SECRET_KEY = (os.environ.get('SECRET_KEY') or '').strip()
+    SQLALCHEMY_DATABASE_URI = (os.environ.get('DATABASE_URL') or '').strip() or None
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     BOOTSTRAP_API_KEY = os.environ.get('BOOTSTRAP_API_KEY')
     BOOTSTRAP_PROVIDER_NAME = os.environ.get('BOOTSTRAP_PROVIDER_NAME', 'System Administrator')
@@ -37,6 +39,10 @@ class Config:
 
 class TestConfig(Config):
     TESTING = True
+    SECRET_KEY = 'test-secret-key-not-for-production'
+    # Existing tests post to forms without a token; CSRF is covered by
+    # tests/test_qc_cgm_hardening.py, which turns it back on.
+    KEYAUTH_CSRF_ENABLED = False
     SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
     BOOTSTRAP_API_KEY = 'test-bootstrap-key'
     PROVIDER_GUID = 'test-instance-guid'

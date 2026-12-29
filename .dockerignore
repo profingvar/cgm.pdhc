@@ -1,0 +1,26 @@
+# Repository-root build context (DEBT-59). The cgm_portal image builds from
+# cgm_portal/ (see cgm_portal/.dockerignore); this guards any root-level build.
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.bak*
+**/*.bak*
+*.pre*
+**/*.pre*
+*.pid
+tickets_*
+**/venv/
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/logs/
+**/*.log
+.git/
+**/.pytest_cache/
+**/.DS_Store
+**/acme/
+**/tests/
+cgm_portal/pdhc_keyauth

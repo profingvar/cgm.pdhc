@@ -4,15 +4,20 @@ services:
     container_name: cgm_portal_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-cgm_portal}
+      # Defaults are the LIVE DB identity (cgm_prod / cgm_prod_db, verified on
+      # the Mac mini 2026-12-29 via `docker-compose config`). The pgdata volume
+      # stores those credentials; a different default here would break a
+      # deploy whose .env failed to substitute.
+      POSTGRES_USER: ${POSTGRES_USER:-cgm_prod}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
-      POSTGRES_DB: ${POSTGRES_DB:-cgm_portal_db}
+      POSTGRES_DB: ${POSTGRES_DB:-cgm_prod_db}
     ports:
-      - "9081:5432"
+      # INV-02: loopback only. Never publish the DB on the LAN.
+      - "127.0.0.1:9081:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cgm_portal}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cgm_prod}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -20,6 +25,7 @@ services:
   app:
     build: .
     container_name: cgm_portal_app
+    restart: unless-stopped
     env_file: .env
     environment:
       # +psycopg2 is EXPLICIT and load-bearing (#711, #930): a bare
@@ -27,14 +33,15 @@ services:
       # 2.1 resolves it to psycopg v3, which is not installed here.
       # SQLAlchemy==2.0.50 pinned. requirements.txt already EXPLAINS this
       # mitigation (#785's comment block); the compose did not apply it.
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-cgm_portal}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-cgm_portal_db}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-cgm_prod}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-cgm_prod_db}
     ports:
-      - "9080:9080"
+      # INV-02: loopback only; nginx on the host is the only public entry.
+      - "127.0.0.1:9080:9080"
     depends_on:
       db:
         condition: service_healthy
-    volumes:
-      - .:/app
+    # INV-04: no bind mount of the source tree into /app. The image is the artefact; a bind mount
+    # would expose host .env backups and let host edits bypass the build.
 
 volumes:
   pgdata:

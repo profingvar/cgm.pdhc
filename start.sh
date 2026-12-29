@@ -1,132 +1,62 @@
 #!/usr/bin/env bash
-set -e
+# ============================================================
+# cgm.pdhc — start.sh  (containerised, ticket #162 / Option C #157, 2026-05-25)
+# App + DB both run as Docker containers (compose project "cgm_portal").
+#   - restart: unless-stopped -> survives reboots (#154)
+#   - image carries its own Python -> immune to host brew upgrades (#153)
+# Replaces the bare-metal gunicorn model (start.sh.baremetal.bak.20260525).
+# NEVER kill -9 the Colima-forwarded DB port (9081) — that breaks Docker.
+# ============================================================
+set -uo pipefail
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
-# macOS ObjC fork-safety: CoreFoundation in parent poisons fork()s; setting
-# this env var before gunicorn prevents the SIGKILL spiral after worker recycles.
-export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
-
-PORTS=(9080)
-PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 APP_DIR="$PROJECT_DIR/cgm_portal"
-VENV_DIR="$APP_DIR/venv"
-DC="docker-compose"
-if [ -x /opt/homebrew/bin/docker-compose ]; then
-    DC="/opt/homebrew/bin/docker-compose"
-fi
+APP_PORT=9080
 
-# --- Load .env ---
-if [ -f "$APP_DIR/.env" ]; then
-    set -a
-    source "$APP_DIR/.env"
-    set +a
-fi
+info() { echo -e "\033[0;32m[CGM]\033[0m $*"; }
+err()  { echo -e "\033[0;31m[CGM]\033[0m $*"; }
+dc()   { docker-compose "$@"; }
 
-# --- Graceful stop via pid file (preferred over SIGKILL) ---
-#     Gives the existing master 10 s to drain workers cleanly before we
-#     escalate. SIGKILL during a HUP/restart is what historically kicked
-#     cgm.pdhc into the "worker OOM respawn loop" (see CLAUDE.md §10 notes).
-PID_FILE="$APP_DIR/gunicorn.pid"
-if [ -f "$PID_FILE" ]; then
-    OLD_PID=$(cat "$PID_FILE" 2>/dev/null || true)
-    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-        echo "Stopping previous gunicorn master (pid $OLD_PID) with TERM..."
-        kill -TERM "$OLD_PID" 2>/dev/null || true
-        for i in 1 2 3 4 5 6 7 8 9 10; do
-            kill -0 "$OLD_PID" 2>/dev/null || break
-            sleep 1
-        done
-        if kill -0 "$OLD_PID" 2>/dev/null; then
-            echo "  Master did not exit after 10 s — escalating to KILL."
-            kill -KILL "$OLD_PID" 2>/dev/null || true
-        fi
-    fi
-    rm -f "$PID_FILE"
-fi
-
-# --- Belt-and-braces: clear any stray listener on our own port block ---
-echo "Clearing ports ${PORTS[*]}..."
-for port in "${PORTS[@]}"; do
-    PIDS=$(lsof -ti :"$port" 2>/dev/null) && [ -n "$PIDS" ] && echo "$PIDS" | xargs kill -9 2>/dev/null || true
-done
-
-# --- Ensure Docker is running (managed by restart_all.sh or manually) ---
+info "=== cgm.pdhc starting (containerised) ==="
+unset DOCKER_HOST || true
+docker context use colima >/dev/null 2>&1 || true
 if ! docker info >/dev/null 2>&1; then
-    echo "ERROR: Docker is not running. Start Colima first:"
-    echo "  colima start && docker context use colima"
+    err "Docker not running — run restart_all.sh first."
     exit 1
 fi
 
-# --- Create venv if needed ---
-if [ ! -d "$VENV_DIR" ]; then
-    echo "Creating virtual environment..."
-    python3 -m venv "$VENV_DIR"
-fi
-
-# --- Activate venv ---
-source "$VENV_DIR/bin/activate"
-
-# --- Install dependencies ---
-echo "Installing dependencies..."
-pip install -q -r "$APP_DIR/requirements.txt"
-
-# --- Start PostgreSQL via Docker ---
-echo "Starting PostgreSQL on port 9081..."
 cd "$APP_DIR"
-$DC up -d db
-echo "Waiting for PostgreSQL..."
-until $DC exec -T db pg_isready -U "${POSTGRES_USER:-cgm_portal}" >/dev/null 2>&1; do
-    sleep 1
+
+# Legacy cleanup: stop any leftover bare-metal gunicorn holding :9080.
+if [ -f "$APP_DIR/gunicorn.pid" ]; then
+    kill "$(cat "$APP_DIR/gunicorn.pid")" 2>/dev/null || true
+    rm -f "$APP_DIR/gunicorn.pid"
+    info "stopped legacy bare-metal gunicorn (pid file)"
+fi
+# Belt-and-braces: a non-docker listener on 9080 only (never touch 9081).
+for lp in $(lsof -nP -iTCP:"$APP_PORT" -sTCP:LISTEN -t 2>/dev/null); do
+    if ! ps -p "$lp" -o command= 2>/dev/null | grep -qi docker; then
+        kill "$lp" 2>/dev/null || true
+        info "freed stray non-docker listener on :$APP_PORT (pid $lp)"
+    fi
 done
-echo "PostgreSQL is ready."
 
-# --- Run migrations ---
-cd "$APP_DIR"
-export FLASK_APP=app
-if [ ! -d "migrations/versions" ]; then
-    echo "Initializing migrations..."
-    flask db init
-    flask db migrate -m "Initial migration"
-fi
-echo "Running migrations..."
-flask db upgrade
+info "bringing up db + app containers..."
+dc up -d 2>&1 | tail -6
 
-# --- Start gunicorn (hardened, per CLAUDE.md §6 step 7) ---
-#     --max-requests / --max-requests-jitter: workers auto-recycle before
-#       they drift into the SIGKILL/OOM region (proven fix for cgm.pdhc's
-#       historical worker-respawn loop).
-#     --graceful-timeout 30: give workers time to drain on shutdown.
-#     --daemon: proper process-group detachment (no `nohup ... &`).
-#     --pid: stable pid file for the graceful-stop block above.
-echo "Starting gunicorn on port 9080..."
-mkdir -p "$APP_DIR/logs"
-gunicorn \
-    --bind 127.0.0.1:9080 \
-    --workers 2 \
-    --timeout 120 \
-    --graceful-timeout 30 \
-    --max-requests 500 \
-    --max-requests-jitter 50 \
-    --daemon \
-    --pid "$APP_DIR/gunicorn.pid" \
-    --access-logfile "$APP_DIR/logs/access.log" \
-    --error-logfile "$APP_DIR/logs/error.log" \
-    "app:create_app()"
-
-sleep 2
-
-# --- Health check ---
-if curl -sf http://localhost:9080/api/v1/health >/dev/null 2>&1; then
-    echo "  Application is healthy!"
+info "waiting for /api/v1/health on 127.0.0.1:$APP_PORT ..."
+ok=0
+for i in $(seq 1 30); do
+    if curl -sf -m 4 "http://127.0.0.1:$APP_PORT/api/v1/health" >/dev/null 2>&1; then ok=1; break; fi
+    sleep 2
+done
+if [ "$ok" = "1" ]; then
+    info "=== cgm.pdhc up (containerised) on 127.0.0.1:$APP_PORT ==="
+    info "  app: docker container cgm_portal_app (restart=unless-stopped)"
+    info "  db:  docker container cgm_portal_db  (port 9081, loopback)"
 else
-    echo "  WARNING: Health check not passing yet"
+    err "NOT healthy after 60s. Last app logs:"
+    dc logs --tail 30 app
+    exit 1
 fi
-
-echo ""
-echo "=== cgm.pdhc is running ==="
-echo "  App:      http://localhost:9080"
-echo "  Web UI:   http://localhost:9080/login"
-echo "  Database: localhost:9081"
-echo "  PID:      $APP_DIR/gunicorn.pid"
-echo "  Logs:     $APP_DIR/logs/"
-echo "  Stop DB:  cd $APP_DIR && $DC down"
-echo ""

@@ -1,10 +1,27 @@
 """Gateway receipt ingestion — receives observation receipts from gateway.pdhc."""
+import hmac
 import logging
 from datetime import datetime, timezone
 from flask import request, jsonify, current_app
 from . import api_bp
 
 logger = logging.getLogger(__name__)
+
+
+def _key_matches_any(provided, accepted_keys):
+    """Constant-time check against every accepted key (DEBT-59).
+
+    Compares against all keys without short-circuiting, so timing does not
+    reveal which key (if any) matched. Fails closed on empty input.
+    """
+    if not provided:
+        return False
+    provided_b = provided.encode('utf-8')
+    matched = False
+    for key in accepted_keys:
+        if key and hmac.compare_digest(provided_b, key.encode('utf-8')):
+            matched = True
+    return matched
 
 
 @api_bp.route('/receipts/ingest', methods=['POST'])
@@ -29,8 +46,8 @@ def ingest_receipt():
                      'cannot accept gateway receipts')
         return jsonify({'code': 'not_configured', 'message': 'Gateway receipt ingestion not configured'}), 503
 
-    service_key = request.headers.get('X-Service-Key')
-    if not service_key or service_key not in accepted_keys:
+    service_key = request.headers.get('X-Service-Key') or ''
+    if not _key_matches_any(service_key, accepted_keys):
         logger.warning('Receipt ingest rejected: invalid X-Service-Key from %s', request.remote_addr)
         return jsonify({'code': 'unauthenticated', 'message': 'Invalid service key'}), 401
 

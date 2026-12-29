@@ -14,7 +14,9 @@
     <div>
       <h2>Sync Status</h2>
     </div>
-    <form method="post" action="{{ url_for('web.trigger_sync') }}" style="margin:0">
+    <form method="post" action="{{ url_for('web.trigger_sync') }}" style="margin:0"
+          onsubmit="return confirm('Sync now with the request service?');">
+      <input type="hidden" name="{{ keyauth_csrf_field }}" value="{{ keyauth_csrf_token() }}">
       <button type="submit" class="btn btn-sm btn-primary">Sync Now</button>
     </form>
   </div>

@@ -7,6 +7,20 @@ from ..services.observation_submission import ObservationSubmissionService
 from ..services.observation_streamer import get_stream_status, list_active_streams
 from ..errors import APIError
 from pdhc_keyauth import login_required
+from pdhc_keyauth.security import validate_csrf
+
+
+@web_bp.before_request
+def _csrf_protect():
+    """CSRF on CGM's own session-authenticated forms (DEBT-58).
+
+    Every state-changing request to this blueprint (/sync,
+    /tasks/<t>/accept, /tasks/<t>/complete) must carry the session token in
+    the `keyauth_csrf_token` form field or the X-CSRF-Token header. Reuses
+    pdhc_keyauth.security, so KEYAUTH_CSRF_ENABLED governs both.
+    """
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        validate_csrf()
 
 
 def _get_provider_guid():

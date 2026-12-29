@@ -1,7 +1,13 @@
 # Secrets and environment
 .env
 .env.*
+.env.bak*
 !.env.example
+
+# Host-side backups and pre-change copies (e.g. start.sh.bak-*, *.pre-*)
+*.bak*
+*.pre*
+!.pre-commit-config.yaml
 
 # Symlinked private dependency
 cgm_portal/pdhc_keyauth
@@ -34,4 +40,4 @@ Thumbs.db
 *.swo
 
 # Internal docs — intentionally not published
-tickets_cgm
+tickets_*

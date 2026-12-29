@@ -1,7 +1,9 @@
+import os
 from datetime import timezone
 from zoneinfo import ZoneInfo
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 from .extensions import db, migrate
 from config import Config
 
@@ -20,6 +22,47 @@ def _format_local(value, fmt='%Y-%m-%d %H:%M:%S'):
     return value.astimezone(_LOCAL_TZ).strftime(fmt)
 
 
+# INV-04 boot guards (DEBT-59). Values that must never reach production.
+_PLACEHOLDER_SECRET_KEYS = frozenset({
+    'change-me', 'changeme', 'change_me', 'dev', 'secret', 'secret-key',
+    'your-secret-key', 'please-change-me',
+})
+MIN_SECRET_KEY_LENGTH = 16
+
+
+class InsecureConfigError(RuntimeError):
+    """Raised at boot when required secrets are missing or placeholders."""
+
+
+def _check_boot_config(app):
+    """Refuse to start with an empty/placeholder SECRET_KEY or no DATABASE_URL.
+
+    Skipped when TESTING is set or CGM_ENV=development. The error never
+    includes the offending value.
+    """
+    if app.config.get('TESTING'):
+        return
+    if (os.environ.get('CGM_ENV') or '').strip().lower() == 'development':
+        return
+    problems = []
+    secret = app.config.get('SECRET_KEY')
+    secret = secret.strip() if isinstance(secret, str) else ''
+    if not secret:
+        problems.append('SECRET_KEY is empty')
+    elif secret.lower() in _PLACEHOLDER_SECRET_KEYS:
+        problems.append('SECRET_KEY is a placeholder value')
+    elif len(secret) < MIN_SECRET_KEY_LENGTH:
+        problems.append(f'SECRET_KEY is shorter than {MIN_SECRET_KEY_LENGTH} characters')
+    db_url = app.config.get('SQLALCHEMY_DATABASE_URI')
+    if not (isinstance(db_url, str) and db_url.strip()):
+        problems.append('DATABASE_URL is empty')
+    if problems:
+        raise InsecureConfigError(
+            'cgm.pdhc refuses to start: ' + '; '.join(problems)
+            + '. Set them in .env (or CGM_ENV=development for local work).'
+        )
+
+
 def create_app(config_class=Config):
     app = Flask(
         __name__,
@@ -27,6 +70,11 @@ def create_app(config_class=Config):
         template_folder='../templates',
     )
     app.config.from_object(config_class)
+    _check_boot_config(app)
+
+    # Exactly one trusted reverse proxy (host nginx) sits in front of the
+    # container; take client IP, scheme and host from its X-Forwarded-* headers.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     db.init_app(app)
     migrate.init_app(app, db)
