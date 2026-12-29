@@ -10,6 +10,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+RUN test -f pdhc_keyauth/security.py || \
+    (echo "pdhc_keyauth missing or older than 723b396 (no security.py); refresh the vendored copy" >&2 && exit 1)
 
 EXPOSE 9080
 

@@ -19,6 +19,3 @@ logs/
 .DS_Store
 acme/
 tests/
-# pdhc_keyauth is installed from requirements.txt (pinned commit). A copied or
-# symlinked directory here would shadow the pinned package on sys.path.
-pdhc_keyauth

@@ -1,0 +1,2 @@
+# Pinned pdhc_keyauth for dev/test hosts with GitHub credentials (DEBT-58).
+pdhc-keyauth @ git+https://github.com/profingvar/pdhc_keyauth.git@723b396e0d70a8d7f04f7f81a6b41c92232c1953
